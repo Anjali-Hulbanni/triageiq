@@ -319,6 +319,22 @@ def generate_draft(s: Session, t: Ticket) -> Ticket:
     return t
 
 
+def recompute_sla(s: Session) -> int:
+    """After SLA targets change, re-derive every open ticket's deadline from the new hours."""
+    count = 0
+    for t in s.exec(select(Ticket).where(Ticket.status != "resolved")).all():
+        hours = sla_hours_for(s, t.category, t.urgency)
+        new_due = t.sla_start + hours * 3600 if hours is not None else None
+        if new_due != t.sla_due:
+            t.sla_due = new_due
+            log(s, t.id, "status", f"SLA target changed: deadline now {hours}h from first email" if hours else "SLA removed")
+            s.add(t)
+            count += 1
+    s.commit()
+    apply_sla(s)
+    return count
+
+
 def reset(s: Session):
     for model in (Event, Email, Ticket):
         s.exec(delete(model))

@@ -78,6 +78,12 @@ export default function TicketDrawer({ id, onClose, onChange, toast }) {
               {URGENCIES.map((u) => <option key={u} value={u}>{u}</option>)}
             </select>
           </label>
+          <label>Status
+            <select value={t.status} onChange={(e) => update(() => api.patch(t.id, { status: e.target.value }),
+              `Moved to ${STATUSES.find((s) => s.key === e.target.value).label}`)}>
+              {STATUSES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+            </select>
+          </label>
         </div>
       </section>
 

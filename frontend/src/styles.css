@@ -156,3 +156,24 @@ textarea { width: 100%; resize: vertical; }
 .toast.ok { border-left: 4px solid #48bb78; }
 .toast.warn { border-left: 4px solid var(--accent); }
 .toast.error { background: var(--crit); }
+
+/* --- usability fixes --- */
+.metric { transition: border-color .15s, box-shadow .15s; }
+.metric:hover { border-color: #c9c4b6; box-shadow: 0 2px 8px rgba(18,26,43,.08); }
+.metric.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.showing { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+button.small { padding: 2px 8px; font-size: 12px; }
+.offline { background: #fdecea; border: 1px solid #f3b8b2; color: #8a1c1c; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; font-size: 14px; }
+.offline code { background: #fff; padding: 1px 5px; border-radius: 4px; }
+/* columns: never collapse into a tiny scroll box on small windows */
+.cards { max-height: max(460px, calc(100vh - 330px)); }
+@media (max-width: 900px) { .board { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 560px) { .board { grid-template-columns: 1fr; } .search { width: 100%; margin-left: 0; } }
+.facts .row label { min-width: 110px; }
+
+/* pointer drag & drop */
+.card { touch-action: pan-y; user-select: none; }
+.card.dragging { opacity: .35; }
+.column.over { background: #dcd8cc; outline: 2px solid var(--ink); }
+.drag-ghost { position: fixed; z-index: 50; pointer-events: none; background: var(--ink); color: #fff; padding: 8px 12px; border-radius: 10px; font-size: 13px; max-width: 280px; box-shadow: 0 8px 24px rgba(0,0,0,.25); display: flex; flex-direction: column; gap: 2px; }
+.drag-ghost span { color: #f2b8a3; font-size: 12px; }

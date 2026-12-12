@@ -9,6 +9,7 @@ from typing import Optional
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlmodel import Session
 
@@ -57,9 +58,12 @@ class ClockIn(BaseModel):
     offset_hours: float
 
 
-@app.get("/")
-def root():
-    return {"app": "TriageIQ API", "docs": "/docs", "frontend": "http://localhost:5173"}
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+
+@app.get("/api")
+def api_root():
+    return {"app": "TriageIQ API", "docs": "/docs"}
 
 
 # ------------------------------------------------------------------ ingest
@@ -179,7 +183,7 @@ def put_sla(cfg: dict, s: Session = Depends(get_session)):
             if lvl not in triage.URGENCIES or (hrs is not None and (not isinstance(hrs, (int, float)) or hrs <= 0)):
                 raise HTTPException(400, f"Invalid hours for {cat}/{lvl}")
     service.set_setting(s, "sla_hours", cfg)
-    return cfg
+    return {"config": cfg, "tickets_updated": service.recompute_sla(s)}
 
 
 @app.get("/api/clock")
@@ -198,3 +202,14 @@ def set_clock(c: ClockIn, s: Session = Depends(get_session)):
 @app.get("/api/model")
 def model_info():
     return {"type": "hybrid: keyword rules + TF-IDF logistic regression", **MODEL.accuracy}
+
+
+# Serve the built React app from the same server, so one command runs everything.
+# (Mounted last so every /api route above takes priority.)
+if FRONTEND_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
+else:
+    @app.get("/")
+    def root():
+        return {"app": "TriageIQ API", "docs": "/docs",
+                "hint": "Frontend not built: run `npx vite build` in triageiq/frontend, or use start.bat"}

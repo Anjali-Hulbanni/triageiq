@@ -5,6 +5,23 @@ import IngestPanel from "./IngestPanel.jsx";
 import TicketDrawer from "./TicketDrawer.jsx";
 import SlaSettings from "./SlaSettings.jsx";
 
+// Every filter (chip or stat tile) is a predicate over a ticket.
+const FILTERS = {
+  all: { label: "All tickets", test: () => true },
+  open: { label: "Open tickets", test: (t) => t.status !== "resolved" },
+  critical: { label: "Critical (open)", test: (t) => t.urgency === "critical" && t.status !== "resolved" },
+  at_risk: { label: "At risk", test: (t) => t.sla_status === "at_risk" },
+  overdue: { label: "Overdue", test: (t) => t.sla_status === "breached" },
+  followups: { label: "Merged follow-ups", test: (t) => t.email_count > 1 },
+  duplicates: { label: "Had duplicates suppressed", test: (t) => t.duplicate_count > 0 },
+  due_soon: { label: "Due within 4 hours", test: (t) => t.status !== "resolved" && t.seconds_left != null && t.seconds_left < 4 * 3600 },
+  resolved: { label: "Resolved", test: (t) => t.status === "resolved" },
+  bug: { label: "Bug Reports", test: (t) => t.category === "bug" },
+  refund: { label: "Refund Requests", test: (t) => t.category === "refund" },
+  inquiry: { label: "General Inquiries", test: (t) => t.category === "inquiry" },
+  spam: { label: "Spam", test: (t) => t.category === "spam" },
+};
+
 export default function App() {
   const [tickets, setTickets] = useState([]);
   const [metrics, setMetrics] = useState(null);
@@ -17,7 +34,11 @@ export default function App() {
   const [clock, setClock] = useState(0);
   const [tick, setTick] = useState(0);
   const fetchedAt = useRef(Date.now());
-  const [dragId, setDragId] = useState(null);
+  // Pointer-based drag & drop (works with mouse, touch and trackpads, unlike native HTML5 drag)
+  const [drag, setDrag] = useState(null); // { id, subject, x, y, active, over }
+  const justDragged = useRef(false);
+  const [offline, setOffline] = useState(false);
+  const clockTimer = useRef(null);
 
   const toast = useCallback((msg, kind = "info") => {
     const id = Math.random();
@@ -31,19 +52,52 @@ export default function App() {
       fetchedAt.current = Date.now();
       setTickets(t);
       setMetrics(m);
-      setClock(m.clock_offset_hours);
+      if (!clockTimer.current) setClock(m.clock_offset_hours);
+      setOffline(false);
     } catch (e) {
-      toast(`Backend not reachable: ${e.message}`, "error");
+      setOffline(true); // shown as a banner, not a toast every 5 seconds
     }
-  }, [toast]);
+  }, []);
 
   useEffect(() => {
     refresh();
-    api.model().then(setModel).catch(() => {});
+    const loadModel = () => api.model().then(setModel).catch(() => setTimeout(loadModel, 3000));
+    loadModel();
     const poll = setInterval(refresh, 5000);
     const sec = setInterval(() => setTick((x) => x + 1), 1000);
     return () => { clearInterval(poll); clearInterval(sec); };
   }, [refresh]);
+
+  useEffect(() => {
+    if (!drag) return undefined;
+    const columnAt = (x, y) => document.elementFromPoint(x, y)?.closest("[data-status]")?.dataset.status || null;
+    const move = (e) => {
+      setDrag((d) => {
+        if (!d) return d;
+        const active = d.active || Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 6;
+        return { ...d, x: e.clientX, y: e.clientY, active, over: active ? columnAt(e.clientX, e.clientY) : null };
+      });
+    };
+    const up = (e) => {
+      setDrag((d) => {
+        if (d?.active) {
+          justDragged.current = true;
+          setTimeout(() => { justDragged.current = false; }, 0);
+          const target = columnAt(e.clientX, e.clientY);
+          if (target && target !== d.status) moveTo(d.id, target);
+        }
+        return null;
+      });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+  }, [drag?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // live countdown between polls
   const elapsed = (Date.now() - fetchedAt.current) / 1000;
@@ -52,7 +106,7 @@ export default function App() {
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return tickets.filter((t) =>
-      (filter === "all" || t.category === filter || (filter === "overdue" && t.sla_status === "breached")) &&
+      (FILTERS[filter] || FILTERS.all).test(t) &&
       (!q || [t.subject, t.customer_name, t.customer_email, t.order_id, t.summary].join(" ").toLowerCase().includes(q)));
   }, [tickets, filter, query]);
 
@@ -76,14 +130,24 @@ export default function App() {
   };
 
   const moveTo = async (id, status) => {
-    await api.patch(id, { status });
+    try {
+      await api.patch(id, { status });
+      toast(`Ticket #${id} moved to ${STATUSES.find((s) => s.key === status).label}`, "ok");
+    } catch (e) {
+      toast(e.message, "error");
+    }
     refresh();
   };
 
-  const changeClock = async (h) => {
+  // Slider: update the label instantly, send to the server once dragging pauses.
+  const changeClock = (h) => {
     setClock(h);
-    await api.setClock(h);
-    refresh();
+    clearTimeout(clockTimer.current);
+    clockTimer.current = setTimeout(async () => {
+      try { await api.setClock(h); } catch (e) { toast(e.message, "error"); }
+      clockTimer.current = null;
+      refresh();
+    }, 250);
   };
 
   return (
@@ -105,16 +169,22 @@ export default function App() {
         <div className="clock">
           <label>
             SLA time machine <b>{clock > 0 ? `+${clock}h` : "real time"}</b>
-            <input type="range" min="0" max="48" step="1" value={clock} onChange={(e) => setClock(+e.target.value)}
-              onMouseUp={(e) => changeClock(+e.target.value)} onTouchEnd={(e) => changeClock(+e.target.value)}
-              onKeyUp={(e) => changeClock(+e.target.value)} />
+            <input type="range" min="0" max="48" step="1" value={clock} onChange={(e) => changeClock(+e.target.value)}
+              aria-label="Simulated hours ahead" />
           </label>
           {clock > 0 && <button className="ghost" onClick={() => changeClock(0)}>Reset</button>}
           <button className="ghost" onClick={() => setShowSla(true)}>SLA settings</button>
         </div>
       </header>
 
-      <Metrics m={metrics} onFilter={setFilter} />
+      {offline && (
+        <div className="offline">
+          <b>Can’t reach the TriageIQ server.</b> Start it by double-clicking <code>start.bat</code> in the triageiq folder
+          (or run the backend command from the README), then this page reconnects by itself.
+        </div>
+      )}
+
+      <Metrics m={metrics} filter={filter} onFilter={(f) => setFilter(filter === f ? "all" : f)} />
 
       {metrics?.outages?.length > 0 && (
         <div className="outage">
@@ -132,6 +202,12 @@ export default function App() {
             {f === "all" ? "All" : f === "overdue" ? "Overdue" : CATEGORY_LABEL[f]}
           </button>
         ))}
+        {filter !== "all" && (
+          <span className="showing">
+            Showing: <b>{FILTERS[filter].label}</b> ({visible.length})
+            <button className="ghost small" onClick={() => setFilter("all")} aria-label="Clear filter">✕</button>
+          </span>
+        )}
         <input className="search" placeholder="Search customer, order ID, subject…" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
 
@@ -139,15 +215,19 @@ export default function App() {
         {STATUSES.map((col) => {
           const items = visible.filter((t) => t.status === col.key);
           return (
-            <section key={col.key} className={`column ${dragId ? "droppable" : ""}`}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => { if (dragId) moveTo(dragId, col.key); setDragId(null); }}>
+            <section key={col.key} data-status={col.key}
+              className={`column ${drag?.active ? "droppable" : ""} ${drag?.over === col.key ? "over" : ""}`}>
               <h2>{col.label} <span>{items.length}</span></h2>
               <div className="cards">
                 {items.length === 0 && <p className="empty">No tickets</p>}
                 {items.map((t) => (
-                  <article key={t.id} draggable onDragStart={() => setDragId(t.id)} onDragEnd={() => setDragId(null)}
-                    className={`card ${t.sla_status} ${openId === t.id ? "active" : ""}`} onClick={() => setOpenId(t.id)}>
+                  <article key={t.id}
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      setDrag({ id: t.id, status: t.status, subject: t.subject, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, active: false });
+                    }}
+                    className={`card ${t.sla_status} ${openId === t.id ? "active" : ""} ${drag?.active && drag.id === t.id ? "dragging" : ""}`}
+                    onClick={() => { if (!justDragged.current) setOpenId(t.id); }}>
                     <div className="row">
                       <UrgencyBadge level={t.urgency} />
                       <CategoryBadge category={t.category} confidence={t.confidence} />
@@ -174,6 +254,13 @@ export default function App() {
       {openId && <TicketDrawer id={openId} onClose={() => setOpenId(null)} onChange={refresh} toast={toast} liveTick={tick} />}
       {showSla && <SlaSettings onClose={() => { setShowSla(false); refresh(); }} toast={toast} />}
 
+      {drag?.active && (
+        <div className="drag-ghost" style={{ left: drag.x + 12, top: drag.y + 12 }}>
+          #{drag.id} {drag.subject}
+          <span>{drag.over ? `→ ${STATUSES.find((s) => s.key === drag.over).label}` : "drop on a column"}</span>
+        </div>
+      )}
+
       <div className="toasts">
         {toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.msg}</div>)}
       </div>
@@ -181,24 +268,27 @@ export default function App() {
   );
 }
 
-function Metrics({ m, onFilter }) {
+function Metrics({ m, filter, onFilter }) {
   if (!m) return <div className="metrics" />;
+  // Every tile filters the board; click again to clear.
   const items = [
-    ["Open tickets", m.open, null],
-    ["Critical", m.critical_open, null],
-    ["At risk", m.at_risk, null],
+    ["Open tickets", m.open, "open"],
+    ["Critical", m.critical_open, "critical"],
+    ["At risk", m.at_risk, "at_risk"],
     ["Overdue", m.breached, "overdue"],
-    ["Follow-ups merged", m.follow_ups_merged, null],
-    ["Duplicates suppressed", m.duplicates_suppressed, null],
-    ["Avg time left", m.avg_hours_left != null ? `${m.avg_hours_left}h` : "–", null],
-    ["Resolved", m.resolved, null],
+    ["Follow-ups merged", m.follow_ups_merged, "followups"],
+    ["Duplicates suppressed", m.duplicates_suppressed, "duplicates"],
+    ["Avg time left", m.avg_hours_left != null ? `${m.avg_hours_left}h` : "–", "due_soon"],
+    ["Resolved", m.resolved, "resolved"],
   ];
   return (
     <div className="metrics">
       {items.map(([label, val, f]) => (
-        <button key={label} className={`metric ${label === "Overdue" && m.breached ? "alarm" : ""}`} onClick={() => f && onFilter(f)}>
+        <button key={label} title={`Show: ${FILTERS[f].label}`}
+          className={`metric ${label === "Overdue" && m.breached ? "alarm" : ""} ${filter === f ? "on" : ""}`}
+          onClick={() => onFilter(f)}>
           <span className="val">{val}</span>
-          <span className="lbl">{label}</span>
+          <span className="lbl">{label}{f === "due_soon" ? " · due <4h" : ""}</span>
         </button>
       ))}
     </div>

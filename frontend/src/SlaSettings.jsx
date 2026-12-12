@@ -11,8 +11,8 @@ export default function SlaSettings({ onClose, toast }) {
 
   const save = async () => {
     try {
-      await api.saveSla(cfg);
-      toast("SLA targets saved. They apply to new and re-scored tickets.", "ok");
+      const r = await api.saveSla(cfg);
+      toast(`SLA targets saved: ${r.tickets_updated} open ticket deadline${r.tickets_updated === 1 ? "" : "s"} updated`, "ok");
       onClose();
     } catch (e) {
       toast(e.message, "error");

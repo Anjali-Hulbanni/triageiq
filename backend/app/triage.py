@@ -201,7 +201,12 @@ def score_urgency(subject: str, body: str, category: str) -> Urgency:
 
 
 def _clean_pat(p: str) -> str:
-    return re.sub(r"\\b|\(\?:|\\|\(|\)|\?|\|.*", "", p).strip()
+    """Turn a regex into a readable phrase for the 'why' panel, e.g. r"tried \\w+ times" -> "tried … times"."""
+    p = re.sub(r"\\w\+|\[\^\.\]\*|\.\*", " … ", p).replace("[0-9]", "x")
+    p = re.sub(r"\\s\*|\\s\+|\s\?", " ", p)
+    p = re.sub(r"\(([^|()]*)\|[^()]*\)\??", r"\1", p)  # (a|b) -> a
+    p = re.sub(r"\\b|\\|[()?^$]", "", p)
+    return re.sub(r"\s+", " ", p).strip()
 
 
 def bump(level: str, steps: int = 1) -> str:

@@ -96,3 +96,23 @@ def test_csv_upload():
     csv_text = "from_name,from_email,subject,body\nAsha,asha@x.com,Refund,Please refund order ORD-12345\n"
     r = client.post("/api/ingest/file", files={"file": ("e.csv", csv_text, "text/csv")})
     assert r.status_code == 200 and r.json()["created"] == 1
+
+
+def test_sla_config_change_updates_open_tickets():
+    client.post("/api/reset")
+    tid = paste("From: a@b.com\nSubject: Site down\n\nThe website is down for all users!")["ticket_id"]
+    before = client.get(f"/api/tickets/{tid}").json()["sla_due"]
+    cfg = client.get("/api/sla-config").json()
+    cfg["bug"]["critical"] = 1
+    r = client.put("/api/sla-config", json=cfg).json()
+    assert r["tickets_updated"] >= 1
+    after = client.get(f"/api/tickets/{tid}").json()["sla_due"]
+    assert round(before - after) == 3 * 3600  # 4h -> 1h
+    cfg["bug"]["critical"] = 4
+    client.put("/api/sla-config", json=cfg)
+
+
+def test_frontend_or_api_root_served():
+    assert client.get("/api").json()["app"] == "TriageIQ API"
+    r = client.get("/")
+    assert r.status_code == 200

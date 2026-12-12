@@ -2,7 +2,15 @@
 
 HackIgnite 1.0 · PS01. TriageIQ turns a messy support inbox into a prioritised, SLA-tracked action board. It classifies each email, scores urgency and sentiment, extracts details, merges follow-ups, suppresses duplicates, and auto-escalates tickets as their SLA runs out. Every decision shows **why** it was made.
 
-## Run it (Windows)
+## Run it (Windows) — easiest
+
+Double-click **`start.bat`** in the `triageiq` folder. It sets up anything missing, builds the frontend and serves the whole app (page + API) at **http://localhost:8000**, then opens your browser. Keep the window open; press Ctrl+C to stop.
+
+- Another port: run `start.bat 8001` from a terminal and open http://localhost:8001.
+- "Port already in use": an older TriageIQ server is still running; close its window first.
+- Only one server is needed. Don't also run the separate backend/frontend commands below.
+
+## Run it — developer mode (live reload)
 
 Backend (FastAPI + SQLite), from `triageiq/backend`:
 
@@ -17,6 +25,7 @@ npx vite --port 5173
 ```
 
 Open http://localhost:5173. The API docs are at http://localhost:8000/docs.
+The dev server forwards `/api` to port 8000. If your backend uses another port, start Vite with `$env:BACKEND_PORT=8001; npx vite --port 5173`.
 
 First-time setup on a new machine:
 
